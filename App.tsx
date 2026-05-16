@@ -462,27 +462,6 @@ export default function App() {
     });
   };
 
-  const completeAll = () => {
-    setLogs((current) => {
-      const dayLog = current[todayKey] ?? {};
-      const completed = activeTrackers.reduce<Record<string, number>>(
-        (next, tracker) => ({
-          ...next,
-          [tracker.id]: Math.max(dayLog[tracker.id] ?? 0, getCompletionTarget(tracker)),
-        }),
-        {},
-      );
-
-      return {
-        ...current,
-        [todayKey]: {
-          ...dayLog,
-          ...completed,
-        },
-      };
-    });
-  };
-
   const toggleTracker = (trackerId: string) => {
     setTrackers((current) =>
       current.map((tracker) =>
@@ -559,6 +538,7 @@ export default function App() {
           onEdit={() => navigate('custom')}
           onIncrement={updateProgress}
           onOpenDetail={openDetail}
+          onSetComplete={setTrackerComplete}
         remainingCount={remainingCount}
         todayLog={todayLog}
       />
@@ -569,7 +549,7 @@ export default function App() {
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" />
       <View style={styles.appShell}>{renderContent()}</View>
-      {!detailTracker && (activeTab === 'home' || activeTab === 'custom') && (
+      {!detailTracker && activeTab === 'custom' && (
         <Pressable
           accessibilityLabel="Create tracker"
           accessibilityRole="button"
@@ -600,6 +580,7 @@ function HomeScreen({
   onEdit,
   onIncrement,
   onOpenDetail,
+  onSetComplete,
   remainingCount,
   todayLog,
 }: {
@@ -608,9 +589,17 @@ function HomeScreen({
   onEdit: () => void;
   onIncrement: (trackerId: string, delta: number) => void;
   onOpenDetail: (tracker: Tracker) => void;
+  onSetComplete: (tracker: Tracker) => void;
   remainingCount: number;
   todayLog: Record<string, number>;
 }) {
+  const orderedTrackers = useMemo(
+    () =>
+      [...activeTrackers].sort(
+        (left, right) => homeTrackerRank(left) - homeTrackerRank(right),
+      ),
+    [activeTrackers],
+  );
   const headline =
     dayScore >= 100
       ? 'Daily Zenith!'
@@ -648,35 +637,21 @@ function HomeScreen({
         </View>
 
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Quick Log</Text>
+          <Text style={styles.sectionTitle}>Active Trackers</Text>
           <Pressable accessibilityRole="button" onPress={onEdit}>
             <Text style={styles.linkText}>Edit</Text>
           </Pressable>
-        </View>
-        <ScrollView
-          contentContainerStyle={styles.quickLogList}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-        >
-          {activeTrackers.slice(0, 8).map((tracker) => (
-            <QuickLogCard
-              key={tracker.id}
-              onPress={() => onIncrement(tracker.id, 1)}
-              tracker={tracker}
-            />
-          ))}
-        </ScrollView>
-
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Active Trackers</Text>
         </View>
         <View style={styles.trackerStack}>
           {activeTrackers.length === 0 ? (
             <EmptyCard title="No active trackers" text="Add or enable trackers from Custom." />
           ) : (
-            activeTrackers.slice(0, 6).map((tracker) => (
+            orderedTrackers.slice(0, 8).map((tracker) => (
               <ActiveTrackerCard
                 key={tracker.id}
+                onComplete={() => onSetComplete(tracker)}
+                onDecrement={() => onIncrement(tracker.id, -1)}
+                onIncrement={() => onIncrement(tracker.id, 1)}
                 onPress={() => onOpenDetail(tracker)}
                 tracker={tracker}
                 value={todayLog[tracker.id] ?? 0}
@@ -1222,66 +1197,61 @@ function ProgressRing({
   );
 }
 
-function QuickLogCard({
-  onPress,
-  tracker,
-}: {
-  onPress: () => void;
-  tracker: Tracker;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [styles.quickCard, pressed && styles.pressedScale]}
-    >
-      <View style={[styles.quickIcon, { backgroundColor: tracker.tint }]}>
-        <MaterialCommunityIcons color={tracker.accent} name={tracker.icon} size={32} />
-      </View>
-      <Text numberOfLines={1} style={styles.quickTitle}>
-        {shortTitle(tracker.title)}
-      </Text>
-    </Pressable>
-  );
-}
-
 function ActiveTrackerCard({
+  onComplete,
+  onDecrement,
+  onIncrement,
   onPress,
   tracker,
   value,
 }: {
+  onComplete: () => void;
+  onDecrement: () => void;
+  onIncrement: () => void;
   onPress: () => void;
   tracker: Tracker;
   value: number;
 }) {
   const completionTarget = getCompletionTarget(tracker);
   const progress = Math.min(value / completionTarget, 1);
-  const level = getLevel(tracker.level);
+  const progressPercent = Math.round(progress * 100);
+  const isComplete = value >= completionTarget;
+  const status = getTrackerStatus(tracker, isComplete);
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
+    <View
+      style={[
         styles.activeCard,
-        { borderLeftColor: tracker.accent },
-        pressed && styles.pressedScale,
+        {
+          backgroundColor: isComplete ? tracker.tint : palette.surface,
+          borderColor: isComplete ? tracker.accent : '#DDE6EF',
+        },
       ]}
     >
-      <View style={[styles.cardIcon, { backgroundColor: tracker.tint }]}>
-        <MaterialCommunityIcons color={tracker.accent} name={tracker.icon} size={28} />
-      </View>
-      <View style={styles.activeCardBody}>
-        <View style={styles.activeCardTop}>
-          <Text numberOfLines={1} style={styles.activeCardTitle}>
-            {tracker.title}
-          </Text>
-          <View style={[styles.levelPill, { backgroundColor: tracker.tint }]}>
-            <Text style={[styles.levelPillText, { color: level.color }]}>
-              {level.label} Level
-            </Text>
-          </View>
+      <Pressable
+        accessibilityRole="button"
+        onPress={onPress}
+        style={({ pressed }) => [styles.activeCardTop, pressed && styles.pressed]}
+      >
+        <View style={[styles.cardIcon, { backgroundColor: tracker.tint }]}>
+          <MaterialCommunityIcons color={tracker.accent} name={tracker.icon} size={32} />
         </View>
+        <View style={styles.activeCardTitleGroup}>
+          <Text numberOfLines={1} style={styles.activeCardTitle}>
+            {cleanTrackerTitle(tracker.title)}
+          </Text>
+          <Text numberOfLines={1} style={styles.activeCardMeta}>
+            {formatCompactValue(value)} / {formatCompactValue(completionTarget)} {tracker.unit}
+          </Text>
+        </View>
+        <View style={[styles.statusPill, { backgroundColor: tracker.tint }]}>
+          <Text style={[styles.statusPillText, { color: tracker.accent }]}>
+            {status}
+          </Text>
+        </View>
+      </Pressable>
+
+      <View style={styles.activeCardBody}>
         <View style={styles.progressTrack}>
           <View
             style={[
@@ -1293,8 +1263,51 @@ function ActiveTrackerCard({
             ]}
           />
         </View>
+        <View style={styles.activeCardFooter}>
+          <Text numberOfLines={1} style={styles.progressPercentText}>
+            {progressPercent}%
+          </Text>
+          <View style={styles.trackerControls}>
+            <Pressable
+              accessibilityLabel={`Decrease ${tracker.title}`}
+              accessibilityRole="button"
+              onPress={onDecrement}
+              style={({ pressed }) => [
+                styles.trackerControlButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.trackerControlText}>-</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel={`Increase ${tracker.title}`}
+              accessibilityRole="button"
+              onPress={onIncrement}
+              style={({ pressed }) => [
+                styles.trackerControlButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.trackerControlText}>+</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel={`${isComplete ? 'Done' : 'Complete'} ${tracker.title}`}
+              accessibilityRole="button"
+              onPress={onComplete}
+              style={({ pressed }) => [
+                styles.trackerCompleteButton,
+                { backgroundColor: isComplete ? palette.text : tracker.accent },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.trackerCompleteText}>
+                {isComplete ? 'Done' : 'Complete'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
       </View>
-    </Pressable>
+    </View>
   );
 }
 
@@ -1778,12 +1791,57 @@ function removeTrackerFromLogs(logs: DailyLogs, trackerId: string) {
   }, {});
 }
 
-function shortTitle(title: string) {
+function formatValue(value: number) {
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value);
+}
+
+function formatCompactValue(value: number) {
+  if (value < 1000) {
+    return formatValue(value);
+  }
+
+  return new Intl.NumberFormat(undefined, {
+    maximumFractionDigits: 1,
+    notation: 'compact',
+  }).format(value);
+}
+
+function cleanTrackerTitle(title: string) {
   return title.replace(' Intake', '').replace('Daily ', '').replace(' Habit', '');
 }
 
-function formatValue(value: number) {
-  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 }).format(value);
+function getTrackerStatus(tracker: Tracker, isComplete: boolean) {
+  if (isComplete) {
+    if (tracker.id.includes('family')) return 'Connected';
+    if (tracker.id.includes('nutrition')) return 'Nourished';
+    if (tracker.id.includes('books')) return 'Reader';
+    if (tracker.id.includes('money')) return 'On Track';
+    if (tracker.id.includes('fitness')) return 'Strong';
+    if (tracker.id.includes('water')) return 'Hydrated';
+    return 'Done';
+  }
+
+  const level = getLevel(tracker.level).label;
+  if (tracker.id.includes('books')) return 'Reader';
+  if (tracker.id.includes('money')) return 'On Track';
+  return level;
+}
+
+function homeTrackerRank(tracker: Tracker) {
+  const label = `${tracker.id} ${tracker.title}`.toLowerCase();
+  const order = [
+    'family',
+    'nutrition',
+    'book',
+    'money',
+    'saving',
+    'fitness',
+    'water',
+    'hobby',
+    'creative',
+  ];
+  const index = order.findIndex((term) => label.includes(term));
+  return index === -1 ? order.length : index;
 }
 
 const cardShadow = Platform.select({
@@ -1977,47 +2035,14 @@ const styles = StyleSheet.create({
     letterSpacing: 0,
     textTransform: 'uppercase',
   },
-  quickLogList: {
-    gap: 20,
-    paddingHorizontal: 24,
-  },
-  quickCard: {
-    alignItems: 'center',
-    backgroundColor: palette.surfaceLow,
-    borderRadius: 28,
-    gap: 18,
-    height: 132,
-    justifyContent: 'center',
-    padding: 16,
-    width: 132,
-    ...cardShadow,
-  },
-  quickIcon: {
-    alignItems: 'center',
-    borderRadius: 28,
-    height: 56,
-    justifyContent: 'center',
-    width: 56,
-  },
-  quickTitle: {
-    color: palette.text,
-    fontSize: 15,
-    fontWeight: '800',
-    letterSpacing: 0,
-    maxWidth: 104,
-  },
   trackerStack: {
     gap: 16,
   },
   activeCard: {
-    alignItems: 'center',
-    backgroundColor: palette.surface,
-    borderLeftWidth: 4,
+    borderWidth: 1.5,
     borderRadius: 28,
-    flexDirection: 'row',
-    gap: 16,
-    minHeight: 112,
-    padding: 20,
+    gap: 22,
+    padding: 18,
     ...cardShadow,
   },
   cardIcon: {
@@ -2028,44 +2053,106 @@ const styles = StyleSheet.create({
     width: 54,
   },
   activeCardBody: {
-    flex: 1,
-    gap: 14,
-    minWidth: 0,
+    gap: 20,
   },
   activeCardTop: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 10,
+    gap: 14,
     justifyContent: 'space-between',
+    minHeight: 64,
+    width: '100%',
+  },
+  activeCardTitleGroup: {
+    flex: 1,
+    minWidth: 0,
   },
   activeCardTitle: {
     color: palette.text,
-    flex: 1,
-    fontSize: 20,
+    fontSize: 23,
     fontWeight: '800',
     letterSpacing: 0,
-    minWidth: 0,
+    lineHeight: 29,
   },
-  levelPill: {
+  activeCardMeta: {
+    color: '#6B7280',
+    fontSize: 19,
+    fontWeight: '800',
+    letterSpacing: 0,
+    lineHeight: 25,
+  },
+  statusPill: {
+    alignItems: 'center',
     borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    justifyContent: 'center',
+    minHeight: 44,
+    paddingHorizontal: 16,
   },
-  levelPillText: {
-    fontSize: 10,
+  statusPillText: {
+    fontSize: 18,
     fontWeight: '800',
     letterSpacing: 0,
-    textTransform: 'uppercase',
   },
   progressTrack: {
-    backgroundColor: palette.surfaceMid,
+    backgroundColor: '#DDE7F0',
     borderRadius: 999,
-    height: 7,
+    height: 10,
     overflow: 'hidden',
   },
   progressFill: {
     borderRadius: 999,
     height: '100%',
+  },
+  activeCardFooter: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    justifyContent: 'space-between',
+  },
+  progressPercentText: {
+    color: '#6B7280',
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: 0,
+    minWidth: 76,
+  },
+  trackerControls: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 1,
+    gap: 8,
+    justifyContent: 'flex-end',
+  },
+  trackerControlButton: {
+    alignItems: 'center',
+    backgroundColor: palette.surface,
+    borderColor: '#D9E3EC',
+    borderRadius: 14,
+    borderWidth: 1.5,
+    height: 54,
+    justifyContent: 'center',
+    width: 54,
+  },
+  trackerControlText: {
+    color: palette.text,
+    fontSize: 28,
+    fontWeight: '900',
+    letterSpacing: 0,
+    lineHeight: 30,
+  },
+  trackerCompleteButton: {
+    alignItems: 'center',
+    borderRadius: 14,
+    height: 54,
+    justifyContent: 'center',
+    minWidth: 106,
+    paddingHorizontal: 14,
+  },
+  trackerCompleteText: {
+    color: palette.surface,
+    fontSize: 18,
+    fontWeight: '900',
+    letterSpacing: 0,
   },
   customHero: {
     alignItems: 'center',
